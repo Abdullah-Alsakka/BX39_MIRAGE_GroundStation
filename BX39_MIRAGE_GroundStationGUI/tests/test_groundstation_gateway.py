@@ -201,6 +201,12 @@ class FrontendCommandContractTest(unittest.TestCase):
         self.assertNotIn("ping experiment", index_html.lower())
         self.assertIn('data-task="FLUSH_CHAMBER"', index_html)
         self.assertIn('id="heaterActuationChart"', index_html)
+        self.assertIn('data-heater-checkbox="1"', index_html)
+        self.assertIn('data-heater-checkbox="8"', index_html)
+        self.assertIn('data-heater-action="on"', index_html)
+        self.assertIn('data-heater-action="off"', index_html)
+        self.assertIn('wireCommand: "HEATER " + action.toUpperCase()', app_js)
+        self.assertIn('heaterBit: channel.bit', app_js)
 
 
 class CommandAcknowledgementTest(unittest.TestCase):
