@@ -100,11 +100,58 @@
 
           <section class="command-group" aria-labelledby="thermal-commands">
             <h3 id="thermal-commands">Thermal Control</h3>
+            <fieldset class="heater-selection">
+              <legend>Select heaters</legend>
+              <div class="heater-selection-actions">
+                <button type="button" data-heater-select="all">Select all</button>
+                <button type="button" data-heater-select="none">Deselect</button>
+              </div>
+              <div class="heater-checkbox-grid">
+                <label><input type="checkbox" data-heater-checkbox="1"><span>H1</span><small>SD-card heater</small></label>
+                <label><input type="checkbox" data-heater-checkbox="2"><span>H2</span><small>Peltier chamber cooler</small></label>
+                <label><input type="checkbox" data-heater-checkbox="3"><span>H3</span><small>outlet heater</small></label>
+                <label><input type="checkbox" data-heater-checkbox="4"><span>H4</span><small>intake preheater</small></label>
+                <label><input type="checkbox" data-heater-checkbox="5"><span>H5</span><small>secondary inlet heater</small></label>
+                <label><input type="checkbox" data-heater-checkbox="6"><span>H6</span><small>Peltier stage 1</small></label>
+                <label><input type="checkbox" data-heater-checkbox="7"><span>H7</span><small>Peltier stage 2</small></label>
+                <label><input type="checkbox" data-heater-checkbox="8"><span>H8</span><small>backup thermal channel</small></label>
+              </div>
+            </fieldset>
+
+            <form class="heater-config-form" id="heaterConfigForm">
+              <div class="heater-config-row heater-config-main">
+                <label>
+                  <span>Mode</span>
+                  <select id="heaterConfigMode" aria-label="Heater control mode">
+                    <option value="PID">PID</option>
+                    <option value="BANGBANG">Bang-Bang</option>
+                    <option value="MANUAL">Manual</option>
+                  </select>
+                </label>
+                <div class="heater-config-value-group">
+                  <label>
+                    <span>Target °C</span>
+                    <input id="heaterConfigTarget" type="number" step="1" min="-100" max="200" value="50" aria-label="Target temperature in Celsius">
+                  </label>
+                  <label>
+                    <span>Duty %</span>
+                    <input id="heaterConfigDuty" type="number" step="5" min="0" max="100" value="75" aria-label="Manual duty cycle percent">
+                  </label>
+                </div>
+              </div>
+              <button type="submit" class="heater-config-submit">Apply heater config</button>
+            </form>
+
             <div class="command-grid">
-              <button type="button" data-command="enableHeating">Enable heating</button>
-              <button type="button" data-command="disableHeating">Disable heating</button>
-              <button type="button" data-command="enableCooling">Enable cooling</button>
-              <button type="button" data-command="disableCooling">Disable cooling</button>
+              <button type="button" data-heater-action="on">Turn selected heaters ON</button>
+              <button type="button" data-heater-action="off">Turn selected heaters OFF</button>
+            </div>
+
+            <div class="heater-shortcut-grid">
+              <button type="button" data-heater-shortcut="all-heaters-on">All heaters ON</button>
+              <button type="button" data-heater-shortcut="all-heaters-off">All heaters OFF</button>
+              <button type="button" data-heater-shortcut="all-coolers-on">All coolers ON</button>
+              <button type="button" data-heater-shortcut="all-coolers-off">All coolers OFF</button>
             </div>
           </section>
 

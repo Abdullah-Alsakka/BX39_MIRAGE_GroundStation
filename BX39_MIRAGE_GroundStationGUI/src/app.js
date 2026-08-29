@@ -33,6 +33,11 @@
   const DEFAULT_HEATER_MASK = 0x0d;
   const DEFAULT_COOLER_MASK = 0x62;
   const MOCK_DATA_ENABLED = false;
+  const HEATER_COMMAND_GUIDE = [
+    "heater 1 mode pid target 50",
+    "heater 3 mode manual duty 75",
+    "HEATER ALL ON"
+  ];
 
   const COMMANDS = {
     startExperiment: {
@@ -359,6 +364,28 @@
       }
     }
   };
+
+  THERMAL_CHANNELS.forEach(function (channel) {
+    ["on", "off"].forEach(function (action) {
+      const commandId = "heater" + (channel.bit + 1) + action.charAt(0).toUpperCase() + action.slice(1);
+      const enabled = action === "on";
+      COMMANDS[commandId] = {
+        label: (enabled ? "turn " : "turn ") + channel.label + " " + action,
+        wireCommand: "HEATER " + action.toUpperCase() + " " + (channel.bit + 1),
+        aliases: [],
+        heaterBit: channel.bit,
+        heaterEnabled: enabled,
+        effect: function (sim) {
+          if (enabled) {
+            sim.heaterMask |= 1 << channel.bit;
+          } else {
+            sim.heaterMask &= ~(1 << channel.bit);
+          }
+          return channel.label + " commanded " + action;
+        }
+      };
+    });
+  });
 
   const dom = {
     overallHealth: document.getElementById("overallHealth"),
@@ -1307,6 +1334,73 @@
           });
       });
     });
+
+    document.querySelectorAll("[data-heater-select]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        const selectAll = button.dataset.heaterSelect === "all";
+        document.querySelectorAll("[data-heater-checkbox]").forEach(function (checkbox) {
+          checkbox.checked = selectAll;
+        });
+      });
+    });
+
+    document.querySelectorAll("[data-heater-shortcut]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        const shortcut = button.dataset.heaterShortcut;
+        const commandId = shortcut === "all-heaters-on"
+          ? "enableHeating"
+          : shortcut === "all-heaters-off"
+            ? "disableHeating"
+            : shortcut === "all-coolers-on"
+              ? "enableCooling"
+              : "disableCooling";
+
+        button.disabled = true;
+        sendCommand(commandId, "button")
+          .catch(function () {
+            return undefined;
+          })
+          .finally(function () {
+            button.disabled = false;
+          });
+      });
+    });
+
+    document.querySelectorAll("[data-heater-action]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        const selectedHeaters = Array.from(document.querySelectorAll("[data-heater-checkbox]:checked"))
+          .map(function (checkbox) {
+            return Number(checkbox.dataset.heaterCheckbox);
+          });
+
+        if (!selectedHeaters.length) {
+          log.add("warn", "Heater command rejected", "Select at least one heater before sending an ON/OFF action");
+          return;
+        }
+
+        const action = button.dataset.heaterAction;
+        const commandIds = selectedHeaters.map(function (heaterNumber) {
+          return "heater" + heaterNumber + (action === "on" ? "On" : "Off");
+        });
+        document.querySelectorAll("[data-heater-action]").forEach(function (actionButton) {
+          actionButton.disabled = true;
+        });
+
+        commandIds.reduce(function (chain, commandId) {
+          return chain.then(function () {
+            return sendCommand(commandId, "button");
+          });
+        }, Promise.resolve())
+          .catch(function () {
+            return undefined;
+          })
+          .finally(function () {
+            document.querySelectorAll("[data-heater-action]").forEach(function (actionButton) {
+              actionButton.disabled = false;
+            });
+          });
+      });
+    });
   }
 
   function bindHealthDetails() {
@@ -1336,6 +1430,50 @@
       terminal.command(raw);
       handleTerminalCommand(raw);
     });
+
+    const heaterConfigForm = document.getElementById("heaterConfigForm");
+    if (heaterConfigForm) {
+      heaterConfigForm.addEventListener("submit", function (event) {
+        event.preventDefault();
+
+        const selectedHeaters = Array.from(document.querySelectorAll("[data-heater-checkbox]:checked"))
+          .map(function (checkbox) {
+            return Number(checkbox.dataset.heaterCheckbox);
+          });
+
+        if (!selectedHeaters.length) {
+          log.add("warn", "Heater config rejected", "Select at least one heater before applying a mode or setpoint");
+          return;
+        }
+
+        const mode = document.getElementById("heaterConfigMode").value;
+        const targetInput = document.getElementById("heaterConfigTarget");
+        const dutyInput = document.getElementById("heaterConfigDuty");
+        const targetValue = parseFloat(targetInput.value);
+        const dutyValue = parseFloat(dutyInput.value);
+
+        const commandIds = selectedHeaters.map(function (heaterNumber) {
+          const normalizedValue = (mode === "MANUAL")
+            ? "heater " + heaterNumber + " mode manual duty " + String(Math.max(0, Math.min(100, Number.isFinite(dutyValue) ? dutyValue : 0)))
+            : "heater " + heaterNumber + " mode " + mode.toLowerCase() + " target " + String(Number.isFinite(targetValue) ? targetValue : 25);
+
+          return parseHeaterControlCommand(normalizeCommand(normalizedValue));
+        }).filter(Boolean);
+
+        if (!commandIds.length) {
+          terminal.write("ERR HEATER_CONFIG; could not build command", "error");
+          return;
+        }
+
+        commandIds.reduce(function (chain, commandId) {
+          return chain.then(function () {
+            return sendCommand(commandId, "button");
+          });
+        }, Promise.resolve()).catch(function () {
+          return undefined;
+        });
+      });
+    }
   }
 
   function bindViewSwitch() {
@@ -1352,7 +1490,7 @@
     const normalized = normalizeCommand(raw);
 
     if (normalized === "help") {
-      terminal.write("commands: status, clear, start experiment, enter standby, start/stop pressurisation, open/close outlet valve, pwm1 0-100, pwm2 0-100, pwm3 0-100, relay 1-4 on/off, pump 1/2 on/off, compressor on/off, enable/disable heating, enable/disable cooling, flush chamber, restart main controller, emergency stop");
+      terminal.write("commands: status, clear, start experiment, enter standby, start/stop pressurisation, open/close outlet valve, pwm1 0-100, pwm2 0-100, pwm3 0-100, relay 1-4 on/off, pump 1/2 on/off, compressor on/off, heater n on/off, heater all on/off, heater n mode pid|bangbang|manual, heater n target -100 - 200, heater n duty 0-100, heater n mode manual duty 0-100, enable/disable cooling, flush chamber, restart main controller, emergency stop");
       return;
     }
 
@@ -1375,6 +1513,20 @@
         return;
       }
       sendCommand(registerPwmCommand(Number(pwmMatch[1]), percentage), "terminal").catch(function () {
+        return undefined;
+      });
+      return;
+    }
+
+    const heaterCommandId = parseHeaterControlCommand(normalized);
+    if (heaterCommandId) {
+      const routeName = activeCommandRouter === gatewayCommandRouter ? "payload gateway" : "mock uplink";
+      const definition = COMMANDS[heaterCommandId];
+      if (definition && definition.disruptive && !window.confirm("Route '" + definition.label + "' through " + routeName + "?")) {
+        terminal.write("manual command cancelled locally", "warn");
+        return;
+      }
+      sendCommand(heaterCommandId, "terminal").catch(function () {
         return undefined;
       });
       return;
@@ -1614,6 +1766,15 @@
 
     if (commandId === "disableHeating" || commandId === "emergencyStop") {
       commandedState.heaterMask &= ~DEFAULT_HEATER_MASK;
+    }
+
+    const heaterDefinition = definition.heaterBit === undefined ? null : definition;
+    if (heaterDefinition) {
+      if (heaterDefinition.heaterEnabled) {
+        commandedState.heaterMask |= 1 << heaterDefinition.heaterBit;
+      } else {
+        commandedState.heaterMask &= ~(1 << heaterDefinition.heaterBit);
+      }
     }
 
     if (commandId === "enableCooling") {
@@ -2530,6 +2691,136 @@ function drawTooltip(ctx, hoverPos, samples, pad, plotW, plotH, config, yRange, 
       .replace(/[_-]+/g, " ")
       .replace(/\s+/g, " ")
       .trim();
+  }
+
+  function registerHeaterControlCommand(commandId, label, wireCommand, effect, aliases) {
+    if (!COMMANDS[commandId]) {
+      COMMANDS[commandId] = {
+        label: label,
+        wireCommand: wireCommand,
+        aliases: aliases || [],
+        effect: effect
+      };
+    }
+    return commandId;
+  }
+
+  function parseHeaterControlCommand(normalized) {
+    const allMatch = normalized.match(/^heater\s+all\s+(on|off)$/);
+    if (allMatch) {
+      const commandId = allMatch[1] === "on" ? "enableHeating" : "disableHeating";
+      return commandId;
+    }
+
+    const heaterToggleMatch = normalized.match(/^heater\s+(?:on|off)\s+(\d+)$/);
+    if (heaterToggleMatch) {
+      const heaterNumber = Number(heaterToggleMatch[1]);
+      const action = normalized.split(" ")[1];
+      const commandId = "heater" + heaterNumber + (action === "on" ? "On" : "Off");
+      return commandId;
+    }
+
+    const heaterSingleToggleMatch = normalized.match(/^heater\s+(\d+)\s+(on|off)$/);
+    if (heaterSingleToggleMatch) {
+      const heaterNumber = Number(heaterSingleToggleMatch[1]);
+      const action = heaterSingleToggleMatch[2];
+      const commandId = "heater" + heaterNumber + (action === "on" ? "On" : "Off");
+      return commandId;
+    }
+
+    const heaterConfigMatch = normalized.match(/^heater\s+(\d+)\s+mode\s+(bangbang|bang-bang|pid|manual)(?:\s+target\s+([-+]?\d*\.?\d+))?(?:\s+duty\s+(\d{1,3}))?$/);
+    if (heaterConfigMatch) {
+      const heaterNumber = Number(heaterConfigMatch[1]);
+      const mode = heaterConfigMatch[2] === "bang-bang" ? "BANGBANG" : heaterConfigMatch[2].toUpperCase();
+      const target = heaterConfigMatch[3] !== undefined ? Number(heaterConfigMatch[3]) : undefined;
+      const duty = heaterConfigMatch[4] !== undefined ? Number(heaterConfigMatch[4]) : undefined;
+      const commandId = "heaterConfig_" + heaterNumber + "_" + mode + "_" + (target !== undefined ? String(target) : "") + "_" + (duty !== undefined ? String(duty) : "");
+      const wireCommandParts = ["HEATER", String(heaterNumber), "MODE", mode];
+      if (target !== undefined) {
+        wireCommandParts.push("TARGET", String(target));
+      }
+      if (duty !== undefined) {
+        wireCommandParts.push("DUTY", String(duty));
+      }
+      const wireCommand = wireCommandParts.join(" ");
+      const label = "configure heater " + heaterNumber + " mode " + mode + (target !== undefined ? " target " + String(target) : "") + (duty !== undefined ? " duty " + String(duty) : "");
+
+      registerHeaterControlCommand(commandId, label, wireCommand, function (sim) {
+        if (!sim.heaterSettings) {
+          sim.heaterSettings = {};
+        }
+        if (mode === "MANUAL") {
+          sim.heaterSettings[heaterNumber] = { mode: mode, duty: duty !== undefined ? duty : 0 };
+        } else {
+          sim.heaterSettings[heaterNumber] = { mode: mode, target: target !== undefined ? target : undefined };
+        }
+        if (duty !== undefined && duty > 0 && mode === "MANUAL") {
+          sim.heaterMask |= 1 << (heaterNumber - 1);
+        }
+        return "heater " + heaterNumber + " configured for " + mode + (target !== undefined ? " at " + target + "C" : "") + (duty !== undefined ? " at " + duty + "% duty" : "");
+      }, ["heater " + heaterNumber + " mode " + mode.toLowerCase() + (target !== undefined ? " target " + String(target) : "") + (duty !== undefined ? " duty " + String(duty) : "")]);
+      return commandId;
+    }
+
+    const heaterTargetMatch = normalized.match(/^heater\s+(\d+)\s+target\s+([-+]?\d*\.?\d+)$/);
+    if (heaterTargetMatch) {
+      const heaterNumber = Number(heaterTargetMatch[1]);
+      const target = Number(heaterTargetMatch[2]);
+      const commandId = "heaterTarget_" + heaterNumber + "_" + String(target);
+      const wireCommand = "HEATER " + heaterNumber + " TARGET " + String(target);
+      registerHeaterControlCommand(commandId, "set heater " + heaterNumber + " target to " + target + "C", wireCommand, function (sim) {
+        if (!sim.heaterSettings) {
+          sim.heaterSettings = {};
+        }
+        const settings = sim.heaterSettings[heaterNumber] || {};
+        settings.target = target;
+        sim.heaterSettings[heaterNumber] = settings;
+        return "heater " + heaterNumber + " target set to " + target + "C";
+      }, ["heater " + heaterNumber + " target " + String(target)]);
+      return commandId;
+    }
+
+    const heaterDutyMatch = normalized.match(/^heater\s+(\d+)\s+duty\s+(\d{1,3})$/);
+    if (heaterDutyMatch) {
+      const heaterNumber = Number(heaterDutyMatch[1]);
+      const duty = Number(heaterDutyMatch[2]);
+      const commandId = "heaterDuty_" + heaterNumber + "_" + String(duty);
+      const wireCommand = "HEATER " + heaterNumber + " DUTY " + String(duty);
+      registerHeaterControlCommand(commandId, "set heater " + heaterNumber + " manual duty to " + duty + "%", wireCommand, function (sim) {
+        if (!sim.heaterSettings) {
+          sim.heaterSettings = {};
+        }
+        const settings = sim.heaterSettings[heaterNumber] || {};
+        settings.mode = "MANUAL";
+        settings.duty = duty;
+        sim.heaterSettings[heaterNumber] = settings;
+        if (duty > 0) {
+          sim.heaterMask |= 1 << (heaterNumber - 1);
+        }
+        return "heater " + heaterNumber + " manual duty set to " + duty + "%";
+      }, ["heater " + heaterNumber + " duty " + String(duty)]);
+      return commandId;
+    }
+
+    const heaterModeMatch = normalized.match(/^heater\s+(\d+)\s+mode\s+(bangbang|bang-bang|pid|manual)$/);
+    if (heaterModeMatch) {
+      const heaterNumber = Number(heaterModeMatch[1]);
+      const mode = heaterModeMatch[2] === "bang-bang" ? "BANGBANG" : heaterModeMatch[2].toUpperCase();
+      const commandId = "heaterMode_" + heaterNumber + "_" + mode;
+      const wireCommand = "HEATER " + heaterNumber + " MODE " + mode;
+      registerHeaterControlCommand(commandId, "set heater " + heaterNumber + " mode " + mode, wireCommand, function (sim) {
+        if (!sim.heaterSettings) {
+          sim.heaterSettings = {};
+        }
+        const settings = sim.heaterSettings[heaterNumber] || {};
+        settings.mode = mode;
+        sim.heaterSettings[heaterNumber] = settings;
+        return "heater " + heaterNumber + " mode set to " + mode;
+      }, ["heater " + heaterNumber + " mode " + mode.toLowerCase()]);
+      return commandId;
+    }
+
+    return null;
   }
 
   function registerPwmCommand(pump, percentage) {
